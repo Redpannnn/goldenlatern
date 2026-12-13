@@ -1,0 +1,40 @@
+# dependencies
+node_modules/
+
+# next.js
+/.next/
+/out/
+next-env.d.ts
+
+# opennext / cloudflare
+/.open-next/
+wrangler.toml
+.wrangler/
+
+# production
+/build
+
+# env
+.env
+.env.*
+!.env.example
+
+# local sqlite
+db/*.db
+db/*.db-journal
+db/*.db-wal
+db/*.db-shm
+
+# misc
+.DS_Store
+*.log
+dev.log
+server.log
+npm-debug.log*
+
+# sandbox
+skills/
+tool-results/
+.claude
+.z-ai-config
+/test
