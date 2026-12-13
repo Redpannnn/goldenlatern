@@ -17,11 +17,10 @@ pertama masuk.
 golden-lantern/
 ├── src/                  # Aplikasi (7 slide + guest manager)
 ├── db/schema.sql         # Referensi struktur tabel (dibuat otomatis saat runtime)
-├── wrangler.jsonc        # Konfigurasi Cloudflare (jalur deploy via CLI)
 ├── open-next.config.ts   # Adapter OpenNext → Cloudflare
 ├── .env.example          # Contoh environment variables
 ├── DEPLOY-CLOUDFLARE.md  # File panduan ini
-└── package.json          # Ada script `pages:build`, `deploy`, `preview:cf`
+└── package.json          # Script `pages:build` (menulis wrangler.toml saat build)
 ```
 
 ```bash
@@ -36,9 +35,8 @@ npm run dev
 
 # 4. Setup Turso (langkah 1 di bawah), isi DATABASE_URL + DATABASE_AUTH_TOKEN di .env
 
-# 5. Deploy — pilih SALAH SATU jalur di bawah
-#    A. Cloudflare Pages DASHBOARD (git-connected) → langkah 3
-#    B. CLI wrangler (Workers)                     → langkah 4
+# 5. Deploy — Cloudflare Pages DASHBOARD (git-connected) → langkah 3
+#    (kalau deploy gagal, cek Troubleshooting di langkah 4)
 ```
 
 ## 1. Setup Turso
@@ -79,13 +77,6 @@ Rsvp: id, name, attendance, count, message, createdAt).
 - **Jalur Pages dashboard**: set dua variabel ini di *Cloudflare Dashboard →
   Workers & Pages → <project pages> → Settings → Variables and Secrets*
   (isi juga untuk *Preview* environment kalau mau test branch deploy).
-- **Jalur Workers CLI**:
-
-```bash
-npx wrangler secret put DATABASE_URL
-npx wrangler secret put DATABASE_AUTH_TOKEN
-```
-
 - Tidak ada langkah `prisma migrate` — runtime memakai `@libsql/client`
   langsung (`src/lib/db.ts`).
 
@@ -110,33 +101,59 @@ menjalankan OpenNext, menyalin output ke format Pages (`_worker.js` +
 5. **Save and Deploy**. Deploy berikutnya otomatis tiap push ke `main`.
 6. (Opsional) Domain sendiri: *Pages project → Custom domains*.
 
-> Catatan: `pages:build` menulis `wrangler.toml` (di-git-ignore) hanya untuk
-> flag `nodejs_compat` & compatibility date — nggak perlu di-commit.
+> **PENTING — jangan taruh `wrangler.json` / `wrangler.jsonc` di root repo.**
+> Script `pages:build` menulis `wrangler.toml` (di-git-ignore) berisi
+> `pages_build_output_dir` + flag `nodejs_compat` — config inilah yang dibaca
+> Cloudflare Pages. Kalau ada `wrangler.json`/`wrangler.jsonc` di root, Pages
+> membaca file itu duluan, menganggapnya bukan config Pages, lalu `_worker.js`
+> di-bundle **tanpa** `nodejs_compat` → gagal dengan error
+> `Could not resolve "fs" / "path" / ...` (lihat Troubleshooting di langkah 4).
 
-## 4. Deploy B — CLI (Cloudflare Workers)
+## 4. Troubleshooting Deploy
 
-Alternatif tanpa dashboard, hasilnya URL `*.workers.dev`:
+**Gejala**: build Next.js sukses (npm install ✓, next build ✓, OpenNext ✓),
+tapi di tahap terakhir muncul:
 
-```bash
-npx wrangler login          # sekali saja
-npm run deploy              # opennextjs-cloudflare build && deploy
+```
+✘ [ERROR] Build failed with 13 errors:
+  Could not resolve "fs" / "path" / "crypto" / "async_hooks" / ...
+  The package "fs" wasn't found on the file system but is built into node.
+    - Add the "nodejs_compat" compatibility flag to your project.
+...
+Failed building Pages Functions.
 ```
 
-Untuk mencoba hasil build secara lokal:
+Log yang jadi petunjuknya:
 
-```bash
-npm run preview:cf
+```
+Found wrangler.json file. Reading build configuration...
+A Wrangler configuration file was found but it does not appear to be valid.
+Did you mean to use wrangler.toml to configure Pages? If so, then make sure
+the file is valid and contains the `pages_build_output_dir` property.
+Skipping file and continuing.
 ```
 
-Catatan penting:
-- `nodejs_compat = true` sudah di-set di `wrangler.jsonc` — dibutuhkan karena
-  `src/lib/db.ts` mengimpor `node:fs`/`node:path` untuk mode file lokal
-  (di Workers jalur ini tidak pernah dieksekusi karena `DATABASE_URL` pasti
-  `libsql://`).
-- Koneksi ke Turso dari Workers memakai HTTP — sudah didukung
-  `@libsql/client` secara default.
-- Kalau `wrangler.jsonc` bermasalah dengan versi adapter terbaru, jalankan
-  `npx opennextjs-cloudflare init` untuk regenerasi.
+**Penyebab**: ada `wrangler.json` / `wrangler.jsonc` di root repo. Itu config
+gaya Workers (tidak punya `pages_build_output_dir`), jadi Cloudflare Pages
+me-skip-nya dan bundling `_worker.js` berjalan **tanpa** flag
+`nodejs_compat` — semua import Node built-in dari runtime Next.js/OpenNext
+(`fs`, `path`, `crypto`, `async_hooks`, dst.) tidak bisa di-resolve.
+
+**Solusi**: hapus `wrangler.json` / `wrangler.jsonc` dari root repo (lewat
+GitHub web UI juga bisa: buka file → ikon titik tiga → Delete file → commit),
+lalu deploy ulang. Root hanya boleh berisi `wrangler.toml` hasil generate
+script `pages:build` — file itu di-git-ignore dan dibuat ulang tiap build,
+jadi jangan di-commit.
+
+> `nodejs_compat` memang wajib: runtime Next.js/OpenNext mengimpor banyak
+> modul Node, dan `src/lib/db.ts` juga mengimpor `node:fs`/`node:path` untuk
+> mode SQLite lokal (di production jalur itu tidak pernah dieksekusi karena
+> `DATABASE_URL` selalu `libsql://`).
+
+**Deploy sukses tapi halaman tamu/RSVP error 500?** Pastikan `DATABASE_URL` &
+`DATABASE_AUTH_TOKEN` sudah di-set di *Settings → Variables and Secrets*
+(Production dan Preview), lalu redeploy — tanpa itu API `/api/guests` &
+`/api/rsvp` tidak bisa konek ke Turso.
 
 ## 5. Setelah deploy
 
